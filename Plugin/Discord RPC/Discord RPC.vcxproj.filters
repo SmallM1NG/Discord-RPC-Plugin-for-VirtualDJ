@@ -27,7 +27,6 @@
     <ClInclude Include="BridgeCore.h"><Filter>头文件</Filter></ClInclude>
     <ClInclude Include="Logger.h"><Filter>头文件</Filter></ClInclude>
     <ClInclude Include="vdjPlugin8.h"><Filter>头文件</Filter></ClInclude>
-    <ClInclude Include="vdjDsp8.h"><Filter>头文件</Filter></ClInclude>
     <None Include="Discord RPC.def"><Filter>源文件</Filter></None>
   </ItemGroup>
 </Project>
