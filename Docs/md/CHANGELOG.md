@@ -10,6 +10,11 @@
 
 - Added a session banner and configuration snapshot to `Discord RPC.log`. Track events now show the source, Deck, playback state, metadata and cover status. The log also explains when a track detaches or the plugin clears the activity or its timestamps.
 - Progress entries now show the playback position and duration, drift and trigger reason only when the plugin sends timestamps to Discord. Playback synchronization and update frequency are unchanged.
+- The IPC log reports the first connection failure and its cause, then notes when the connection recovers. Retries do not repeat the warning. Separate `Track selected` and `Publishing track` entries distinguish local selection from an IPC send.
+
+#### 🐛 Fixed
+
+- Fixed missing history entries when switching tracks before the cover upload finishes. History now uses the local selection time, even when Discord is offline.
 
 ## v0.2.0
 

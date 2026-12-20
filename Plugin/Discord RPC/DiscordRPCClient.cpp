@@ -1,5 +1,5 @@
 #define WIN32_LEAN_AND_MEAN
-#include "DiscordServerClient.h"
+#include "DiscordRPCClient.h"
 #include "Logger.h"
 
 #include <algorithm>
@@ -124,7 +124,7 @@ std::string BuildClearActivityJson(std::uint32_t pid, std::string_view nonce) {
     return json;
 }
 
-DiscordServerClient::~DiscordServerClient() {
+DiscordRPCClient::~DiscordRPCClient() {
     Disconnect();
     if (ioEvent_) {
         CloseHandle(ioEvent_);
@@ -132,7 +132,7 @@ DiscordServerClient::~DiscordServerClient() {
     }
 }
 
-void DiscordServerClient::Disconnect() noexcept {
+void DiscordRPCClient::Disconnect() noexcept {
     if (pipe_ != INVALID_HANDLE_VALUE) {
         CancelIoEx(pipe_, nullptr);
         CloseHandle(pipe_);
@@ -140,13 +140,13 @@ void DiscordServerClient::Disconnect() noexcept {
     }
 }
 
-std::string DiscordServerClient::NextNonce() {
+std::string DiscordRPCClient::NextNonce() {
     char buf[48]{};
     sprintf_s(buf, "%lu-%llu", GetCurrentProcessId(), static_cast<unsigned long long>(++nonceCounter_));
     return buf;
 }
 
-bool DiscordServerClient::WaitForIo(OVERLAPPED& overlapped, DWORD& transferred, HANDLE stopEvent, DWORD timeoutMs) {
+bool DiscordRPCClient::WaitForIo(OVERLAPPED& overlapped, DWORD& transferred, HANDLE stopEvent, DWORD timeoutMs) {
     const HANDLE waitHandles[2] = {ioEvent_, stopEvent};
     const DWORD handleCount = stopEvent ? 2u : 1u;
     const DWORD waitResult = WaitForMultipleObjects(handleCount, waitHandles, FALSE, timeoutMs);
@@ -159,7 +159,7 @@ bool DiscordServerClient::WaitForIo(OVERLAPPED& overlapped, DWORD& transferred, 
     return false;
 }
 
-bool DiscordServerClient::WriteAll(const void* data, DWORD length, HANDLE stopEvent, DWORD timeoutMs) {
+bool DiscordRPCClient::WriteAll(const void* data, DWORD length, HANDLE stopEvent, DWORD timeoutMs) {
     if (pipe_ == INVALID_HANDLE_VALUE || !ioEvent_) return false;
     const auto* bytes = static_cast<const std::uint8_t*>(data);
     DWORD writtenTotal = 0;
@@ -186,7 +186,7 @@ bool DiscordServerClient::WriteAll(const void* data, DWORD length, HANDLE stopEv
     return true;
 }
 
-bool DiscordServerClient::ReadExact(void* data, DWORD length, HANDLE stopEvent, DWORD timeoutMs) {
+bool DiscordRPCClient::ReadExact(void* data, DWORD length, HANDLE stopEvent, DWORD timeoutMs) {
     if (pipe_ == INVALID_HANDLE_VALUE || !ioEvent_) return false;
     auto* bytes = static_cast<std::uint8_t*>(data);
     DWORD readTotal = 0;
@@ -213,7 +213,7 @@ bool DiscordServerClient::ReadExact(void* data, DWORD length, HANDLE stopEvent, 
     return true;
 }
 
-bool DiscordServerClient::SendFrame(IpcOpcode opcode, std::string_view payload, HANDLE stopEvent) {
+bool DiscordRPCClient::SendFrame(IpcOpcode opcode, std::string_view payload, HANDLE stopEvent) {
     if (pipe_ == INVALID_HANDLE_VALUE || payload.size() > kMaxFrameBytes) return false;
     std::uint32_t header[2] = {
         static_cast<std::uint32_t>(opcode),
@@ -225,7 +225,7 @@ bool DiscordServerClient::SendFrame(IpcOpcode opcode, std::string_view payload, 
     return true;
 }
 
-bool DiscordServerClient::ReadFrame(IpcOpcode& opcode, std::string& payload, HANDLE stopEvent, DWORD timeoutMs) {
+bool DiscordRPCClient::ReadFrame(IpcOpcode& opcode, std::string& payload, HANDLE stopEvent, DWORD timeoutMs) {
     payload.clear();
     std::uint32_t header[2]{};
     if (!ReadExact(header, sizeof(header), stopEvent, timeoutMs)) return false;
@@ -239,57 +239,82 @@ bool DiscordServerClient::ReadFrame(IpcOpcode& opcode, std::string& payload, HAN
     return true;
 }
 
-bool DiscordServerClient::ConnectToPipe(std::wstring_view pipeName, std::string_view clientId, HANDLE stopEvent) {
+bool DiscordRPCClient::TryPipe(std::wstring_view pipeName, std::string_view clientId, HANDLE stopEvent, const char*& reason) {
     Disconnect();
-    if (clientId.empty() || StopSignaled(stopEvent)) return false;
+    if (StopSignaled(stopEvent)) return false;
+    if (clientId.empty()) { reason = "missing_application_id"; return false; }
     if (!ioEvent_) {
         ioEvent_ = CreateEventW(nullptr, TRUE, FALSE, nullptr);
-        if (!ioEvent_) return false;
+        if (!ioEvent_) { reason = "event_creation_failed"; return false; }
     }
     const std::wstring name(pipeName);
     HANDLE handle = CreateFileW(name.c_str(), GENERIC_READ | GENERIC_WRITE, 0, nullptr,
         OPEN_EXISTING, FILE_FLAG_OVERLAPPED, nullptr);
-    if (handle == INVALID_HANDLE_VALUE) {
-        if (GetLastError() == ERROR_PIPE_BUSY && WaitNamedPipeW(name.c_str(), 200)) {
-            handle = CreateFileW(name.c_str(), GENERIC_READ | GENERIC_WRITE, 0, nullptr,
-                OPEN_EXISTING, FILE_FLAG_OVERLAPPED, nullptr);
-        }
+    if (handle == INVALID_HANDLE_VALUE && GetLastError() == ERROR_PIPE_BUSY) {
+        if (!WaitNamedPipeW(name.c_str(), 200)) { reason = "pipe_busy"; return false; }
+        handle = CreateFileW(name.c_str(), GENERIC_READ | GENERIC_WRITE, 0, nullptr,
+            OPEN_EXISTING, FILE_FLAG_OVERLAPPED, nullptr);
     }
-    if (handle == INVALID_HANDLE_VALUE) return false;
+    if (handle == INVALID_HANDLE_VALUE) {
+        // 空槽不覆盖前面已有的具体错误. / Empty slots must not hide a previous handshake or access error.
+        switch (GetLastError()) {
+        case ERROR_FILE_NOT_FOUND: break;
+        case ERROR_ACCESS_DENIED: reason = "access_denied"; break;
+        case ERROR_PIPE_BUSY: reason = "pipe_busy"; break;
+        default: reason = "pipe_open_failed"; break;
+        }
+        return false;
+    }
     pipe_ = handle;
 
     const auto handshake = BuildHandshakeJson(clientId);
     if (!SendFrame(IpcOpcode::Handshake, handshake, stopEvent)) {
+        reason = "handshake_write_failed";
         Disconnect();
         return false;
     }
     IpcOpcode replyOpcode{};
     std::string replyBody;
-    if (!ReadFrame(replyOpcode, replyBody, stopEvent, kHandshakeTimeoutMs) ||
-        replyOpcode != IpcOpcode::Frame ||
-        replyBody.find("\"evt\":\"ERROR\"") != std::string::npos) {
-        if (replyOpcode == IpcOpcode::Close) {
-            LogEvent(LogLevel::Warning, "IPC", "Discord rejected IPC handshake; check Application ID");
-        }
+    const bool received = ReadFrame(replyOpcode, replyBody, stopEvent, kHandshakeTimeoutMs);
+    if (!received || replyOpcode != IpcOpcode::Frame || replyBody.find("\"evt\":\"ERROR\"") != std::string::npos) {
+        reason = !received ? "handshake_read_failed" : "handshake_rejected";
         Disconnect();
         return false;
     }
     return true;
 }
 
-bool DiscordServerClient::Connect(std::string_view clientId, HANDLE stopEvent) {
+bool DiscordRPCClient::ReportConnection(bool connected, const char* reason, HANDLE stopEvent, int slot) noexcept {
+    if (connected) {
+        const char* message = unavailable_ || connectedBefore_ ? "Discord IPC connection restored" : "Connected to Discord IPC";
+        if (slot >= 0) LogEvent(LogLevel::Info, "IPC", "%s; pipe slot=%d", message, slot);
+        else LogEvent(LogLevel::Info, "IPC", "%s", message);
+        unavailable_ = false;
+        connectedBefore_ = true;
+    } else if (!unavailable_ && !StopSignaled(stopEvent)) {
+        LogEvent(LogLevel::Warning, "IPC", "Discord IPC unavailable; reason=%s; repeated messages omitted until recovery", reason);
+        unavailable_ = true;
+    }
+    return connected;
+}
+
+bool DiscordRPCClient::ConnectToPipe(std::wstring_view pipeName, std::string_view clientId, HANDLE stopEvent) {
+    const char* reason = "pipe_not_found";
+    const bool connected = TryPipe(pipeName, clientId, stopEvent, reason);
+    return ReportConnection(connected, reason, stopEvent);
+}
+
+bool DiscordRPCClient::Connect(std::string_view clientId, HANDLE stopEvent) {
+    const char* reason = "pipe_not_found";
     for (int slot = 0; slot < 10; ++slot) {
         if (StopSignaled(stopEvent)) return false;
         const std::wstring pipeName = L"\\\\.\\pipe\\discord-ipc-" + std::to_wstring(slot);
-        if (ConnectToPipe(pipeName, clientId, stopEvent)) {
-            LogEvent(LogLevel::Info, "IPC", "Connected to Discord IPC pipe slot %d", slot);
-            return true;
-        }
+        if (TryPipe(pipeName, clientId, stopEvent, reason)) return ReportConnection(true, reason, stopEvent, slot);
     }
-    return false;
+    return ReportConnection(false, reason, stopEvent);
 }
 
-bool DiscordServerClient::PumpIncoming(HANDLE stopEvent) {
+bool DiscordRPCClient::PumpIncoming(HANDLE stopEvent) {
     if (pipe_ == INVALID_HANDLE_VALUE) return false;
     for (int i = 0; i < 32; ++i) {
         if (StopSignaled(stopEvent)) return false;
@@ -322,7 +347,7 @@ bool DiscordServerClient::PumpIncoming(HANDLE stopEvent) {
     return true;
 }
 
-bool DiscordServerClient::SetActivity(const ActivityPayload& activity, HANDLE stopEvent) {
+bool DiscordRPCClient::SetActivity(const ActivityPayload& activity, HANDLE stopEvent) {
     if (!IsConnected()) return false;
     if (!PumpIncoming(stopEvent)) return false;
     const auto json = BuildSetActivityJson(GetCurrentProcessId(), NextNonce(), activity);
@@ -336,7 +361,7 @@ bool DiscordServerClient::SetActivity(const ActivityPayload& activity, HANDLE st
     return IsConnected();
 }
 
-bool DiscordServerClient::ClearActivity(HANDLE stopEvent) {
+bool DiscordRPCClient::ClearActivity(HANDLE stopEvent) {
     if (!IsConnected()) return false;
     if (!PumpIncoming(stopEvent)) return false;
     const auto json = BuildClearActivityJson(GetCurrentProcessId(), NextNonce());

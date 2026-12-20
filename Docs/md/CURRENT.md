@@ -54,6 +54,8 @@ After Sandbox ends, the plugin rescans the normal playback environment and recal
 
 ## Publication
 
-After Current resolves a valid Deck, the plugin reads and publishes that Deck's text, cover, playback state and progress to Discord. TARGET displays the concrete Deck number after selection succeeds.
+Once Current validates a new track, the plugin records its selection time in [track history](FAQ.md) before waiting for the cover. If you switch from A to B and back to A while B's cover is uploading, history includes all three selections even if Discord never shows B. Keeping the previous card or previewing a track in Sandbox does not add an entry.
+
+With `Publish Together` enabled, `TARGET` can still show the previous Deck while the plugin waits for the next cover. It shows which Deck the plugin associates with the activity, not whether Discord has displayed it.
 
 Current follows one rule set throughout: the most recently qualified audible Deck has priority; Volume Threshold controls admission only; audibility and path determine whether an admitted track remains; the previous track is retained when no new candidate exists (and follows `Show When Paused` if paused or detached); and Discord Rich Presence is cleared only after all four Decks are confirmed empty.

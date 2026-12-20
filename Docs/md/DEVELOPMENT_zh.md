@@ -23,7 +23,7 @@
 | 文件 | 职责 |
 | --- | --- |
 | [Discord RPC.cpp](../../Plugin/Discord%20RPC/Discord%20RPC.cpp) | 插件入口, 设置, 生命周期, VirtualDJ 查询, Discord IPC 协调, 进度同步与目标历史 |
-| [DiscordServerClient.h](../../Plugin/Discord%20RPC/DiscordServerClient.h) / [DiscordServerClient.cpp](../../Plugin/Discord%20RPC/DiscordServerClient.cpp) | 轻量 Win32 Named Pipe (`\\.\pipe\discord-ipc-0..9`) IPC 客户端, 支持 `Listening` 活动类型, `status_display_type`, 重叠 I/O 取消与 `PING`/`PONG` 响应 |
+| [DiscordRPCClient.h](../../Plugin/Discord%20RPC/DiscordRPCClient.h) / [DiscordRPCClient.cpp](../../Plugin/Discord%20RPC/DiscordRPCClient.cpp) | 轻量 Win32 Named Pipe (`\\.\pipe\discord-ipc-0..9`) IPC 客户端, 支持 `Listening` 活动类型, `status_display_type`, 重叠 I/O 取消与 `PING`/`PONG` 响应 |
 | [BridgeCore.h](../../Plugin/Discord%20RPC/BridgeCore.h) | 来源映射, Current 选择, 轮询间隔, Display Mode, UTF-8 字段规范化与时间戳计算/防抖 |
 | [Cover.h](../../Plugin/Discord%20RPC/Cover.h) / [Cover.cpp](../../Plugin/Discord%20RPC/Cover.cpp) | 异步封面工作线程, 内嵌标签, VirtualDJ 封面缓存, 主数据库 URL 查询, WIC JPEG 压缩, SHA-256 链接缓存与 WinHTTP 异步上传 |
 | [Logger.h](../../Plugin/Discord%20RPC/Logger.h) | 英文日志格式, 同步写入与文件大小管理 |
@@ -36,7 +36,7 @@
 
 插件使用 VirtualDJ 的 Basic 接口 (`IVdjPlugin8`), 通过宿主提供的查询和命令接口取得状态, 不注册 DSP 或 StartStop 接口, 并通过进程级原子锁 (`g_owned`) 防止重复实例化. 参数持久化由 VirtualDJ 负责, 自定义 XML 面板负责展示已注册参数. `Enable Discord RPC` 开关负责启动和停止桥接功能, 不卸载插件本身.
 
-设置面板由 `UI/Discord RPC.xml` 与 `UI/Discord RPC.png` 作为 DLL 资源嵌入. 控件使用 VirtualDJ 的 `effect_button` 和 `effect_slider` 动作, 因此 XML 只负责展示已注册参数, 不另外实现一套设置状态. 固定 220 × 360 的界面通过 `effect_dock_gui` 在浮动与停靠状态间切换, 不创建独立原生窗口或设置进程. `TARGET` 读取 `$DiscordRPC_PublishedDeck`, 该变量只在桥接线程确定实际发布且未分离的 Deck 后更新, 因此显示的是当前真正推送到 Discord 的 Deck, 不是 `Source` 设置本身.
+设置面板由 `UI/Discord RPC.xml` 与 `UI/Discord RPC.png` 作为 DLL 资源嵌入. 控件使用 VirtualDJ 的 `effect_button` 和 `effect_slider` 动作, 因此 XML 只负责展示已注册参数, 不另外实现一套设置状态. 固定 220 × 360 的界面通过 `effect_dock_gui` 在浮动与停靠状态间切换, 不创建独立原生窗口或设置进程. `TARGET` 读取 `$DiscordRPC_PublishedDeck`. 桥接线程在 `SyncPresence` 返回后更新该变量, 即使 IPC 未连接也会更新. 它表示本地活动卡片关联的 Deck, 不代表 Discord 已确认展示.
 
 控件按面板顺序注册为 `Enable Discord RPC`, `Share Cover`, `Share Text`, `Share Progress`, `Show When Paused`, `Use Cover Cache`, `Publish Together`, `Source`, `Polling Interval`, `Volume Threshold` 和 `Display Mode`, 最后注册开发者与版本按钮. 参数值由 VirtualDJ 保存. 除 `Show When Paused` 和 `Use Cover Cache` 默认关闭外, 其他开关默认启用; `Source` 默认 `Current`, `Polling Interval` 默认 `100 ms`, `Volume Threshold` 默认 `80%`, `Display Mode` 默认 `VirtualDJ`.
 
@@ -74,7 +74,7 @@ VirtualDJ 状态通过轮询获取, 间隔为 100-1000 ms (每 100 ms 一档), �
 
 ## Discord IPC 与 Display Mode
 
-`DiscordServerClient` 直接连接本机桌面端 Discord 命名管道 (`\\.\pipe\discord-ipc-0` 到 `discord-ipc-9`), 并使用 `FILE_FLAG_OVERLAPPED` 异步模式. 遇到 `ERROR_PIPE_BUSY` 时调用 `WaitNamedPipeW` 最多等待 200 ms. 所有重叠读写同时等待 I/O 事件与停止事件, 超时或停止时调用 `CancelIoEx`, 避免插件停用时卡死在管道 I/O 上. 握手超时 2000 ms, 帧读写超时 1500 ms, 单帧大小上限 256 KiB.
+`DiscordRPCClient` 直接连接本机桌面端 Discord 命名管道 (`\\.\pipe\discord-ipc-0` 到 `discord-ipc-9`), 并使用 `FILE_FLAG_OVERLAPPED` 异步模式. 遇到 `ERROR_PIPE_BUSY` 时调用 `WaitNamedPipeW` 最多等待 200 ms. 所有重叠读写同时等待 I/O 事件与停止事件, 超时或停止时调用 `CancelIoEx`, 避免插件停用时卡死在管道 I/O 上. 握手超时 2000 ms, 帧读写超时 1500 ms, 单帧大小上限 256 KiB.
 
 每次发送 `SET_ACTIVITY` (或清除活动) 前, `PumpIncoming` 通过 `PeekNamedPipe` 排空管道回包 (单次最多 32 帧), 收到 `PING` 时立即回复 `PONG`, 收到 `evt: ERROR` 时记录警告, 收到 `CLOSE` 时主动断开. 断线或连接失败后采用 5 秒重连冷却 (`kIpcReconnectCooldown`).
 
@@ -111,13 +111,17 @@ VirtualDJ 状态通过轮询获取, 间隔为 100-1000 ms (每 100 ms 一档), �
 
 桥接线程会对比上次发布的负载, 静态字段不变时不重复发送 `SET_ACTIVITY`. 仅进度变化时, 仅当结束时间 (或暂停已播位置) 偏差达到或超过 1500 ms 且距上次偏差校正已满 3 秒 (`kProgressCorrectionCooldown`) 才触发校正.
 
-## 共享曲目历史
+## 目标曲目历史
 
-插件在 DLL 同目录维护 `Discord RPC Target History`. 新曲目发布后先进入待写入状态: 开启 `Share Text` 时优先等待元数据读取完成, 最长等待 2 秒; 关闭 `Share Text`, 元数据恢复完成, 切到下一首, 清空 Deck 或停止插件时立即写入. 若超时仍无标题则回退到文件名主干. 独立的已记录校验避免恢复重发时重复追加同一次访问, 同时允许之后再次访问同一曲目. 写入失败的记录按原发布顺序留在队列中, 每 5 秒重试一次, 队列上限 1024 条.
+插件在 DLL 同目录维护 `Discord RPC Target History`. 桥接线程确认选中曲目后即开始记录, 不等待封面或 Discord 连接. 去重时比较当前路径和来源修订号与待写入或上次已记录的曲目, 不依赖卡片显示内容. 从 A 切到 B 再回到 A, 即使 B 的封面未上传完成也会记录三次访问. Sandbox 预听和保留旧卡片不算新访问.
 
-每个 `YYYY-MM-DD.txt` 文件使用首次共享时的本地时间记录 `时:分:秒 艺术家 - 标题`, 下一行记录曲目路径. 桥接循环每天清理一次 7 天前的文件, 清理失败时每分钟重试.
+开启 `Share Text` 时, 插件最多等待 2 秒获取完整元数据. 关闭 `Share Text`, 元数据恢复完成, 切到下一首, 清空 Deck 或停止插件时立即写入. 若无标题则回退到文件名主干. 写入失败的记录按选曲顺序留在队列中, 每 5 秒重试一次, 队列上限 1024 条.
+
+每个 `YYYY-MM-DD.txt` 文件使用选中曲目时的本地时间记录 `时:分:秒 艺术家 - 标题`, 下一行记录曲目路径. 桥接循环每天清理一次 7 天前的文件, 清理失败时每分钟重试.
 
 ## 异常处理与日志
+
+扫描全部管道槽位仍未连接时, `[IPC] Discord IPC unavailable` 记录首次失败的原因. `pipe_not_found` 表示未找到管道, `access_denied` 表示访问被拒绝, `pipe_busy` 表示管道忙, 另有握手失败提示. 连续重试不重复记录, 恢复后记录 `Discord IPC connection restored`. `[Session] Track selected` 表示本地选中曲目, `Publishing track` 表示 IPC 已成功发送曲目信息, 不代表 Discord 已确认展示.
 
 `SetActivity` 或 `PumpIncoming` 失败时, IPC 客户端断开连接并清空缓存状态, 等待 5 秒冷却后自动重连. 单轮轮询中的未预期异常会被捕获记录并清除已发布状态. 桥接线程整体退出后, 参数文本会提示重新启用 Discord RPC; 重新启用会回收已退出线程并创建新线程. 封面线程异常退出后, 下一次封面请求负责重新启动它.
 

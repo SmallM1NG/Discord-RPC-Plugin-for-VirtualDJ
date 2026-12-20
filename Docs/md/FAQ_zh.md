@@ -41,6 +41,8 @@
 
 先找到最近一次 `Session started`, 查看下方 `Config` 中的启动设置. `[Session]` 记录曲目变化, `[IPC]` 记录 Discord 连接情况, `[Progress]` 记录时间戳的发送与清除. 正常播放时, 两条进度日志之间可能相隔很久.
 
-**7.** <b style="font-size: 1.15em">Q:</b> <b style="font-size: 1.15em">共享曲目历史保存在哪里?</b>
+**7.** <b style="font-size: 1.15em">Q:</b> <b style="font-size: 1.15em">曲目历史保存在哪里?</b>
 
-&emsp;**A:** 插件会在 DLL 同目录创建 **Discord RPC Target History** 文件夹. 每条共享曲目追加到按 `YYYY-MM-DD.txt` 命名的文件中: 第一行记录本地时间与 `艺术家 - 标题`, 第二行记录曲目路径. 超过 7 天的文件会自动删除.
+&emsp;**A:** 插件会在 DLL 同目录创建 **Discord RPC Target History** 文件夹. 每条记录追加到按 `YYYY-MM-DD.txt` 命名的文件中: 第一行记录选中曲目时的本地时间与 `艺术家 - 标题`, 第二行记录曲目路径. 超过 7 天的文件会自动删除.
+
+插件选中曲目后, 即使封面上传完成前就切歌或 Discord 处于离线状态, 也会留下历史记录. 这不代表 Discord 已展示该曲目. Sandbox 预听曲目不会写入历史.

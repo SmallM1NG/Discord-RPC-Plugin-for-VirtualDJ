@@ -2,7 +2,7 @@
 #include "vdjPlugin8.h"
 #include "BridgeCore.h"
 #include "Cover.h"
-#include "DiscordServerClient.h"
+#include "DiscordRPCClient.h"
 #include "Logger.h"
 #include "resource.h"
 
@@ -957,30 +957,28 @@ private:
         RetryTargetHistory();
     }
 
-    void BeginTargetHistory(const drpc::Track& track) noexcept {
-        if (historyPending_ && SameHistoryTarget(*historyPending_, track)) return;
-        if (historyPending_ && !SameHistoryTarget(*historyPending_, track)) FlushTargetHistory();
-        if (historyRecorded_ && SameHistoryTarget(*historyRecorded_, track)) return;
-        historyPending_ = track;
-        GetLocalTime(&historySharedAt_);
-        historyDeadline_ = std::chrono::steady_clock::now() + kHistoryMetadataTimeout;
-    }
-
-    void UpdateTargetHistory(const drpc::Track& track, bool shareInfo) noexcept {
-        RetryTargetHistory();
-        if (!historyPending_) return;
-        if (!SameHistoryTarget(*historyPending_, track)) {
-            FlushTargetHistory();
-            return;
-        }
+    // 历史跟随已验证的选曲, 不跟随仍在等待封面的 Discord 卡片.
+    // Track visits independently of the card that may still be waiting for artwork.
+    void UpdateTargetHistory(const drpc::Track& track, bool shareInfo, bool selected, const char* source) noexcept {
+        if (selected) {
+            if (historyPending_) FlushTargetHistory();
+            GetLocalTime(&historySharedAt_);
+            historyDeadline_ = std::chrono::steady_clock::now() + kHistoryMetadataTimeout;
+            drpc::LogEvent(drpc::LogLevel::Info, "Session",
+                "Track selected; deck=%d source=%s state=%s text=%s metadata=%s",
+                track.deck, source, track.playing ? "Playing" : "Paused", shareInfo ? "on" : "off",
+                shareInfo ? (track.metadataRead ? "complete" : "partial") : "skipped");
+        } else if (!historyPending_ || !SameHistoryTarget(*historyPending_, track)) return;
         historyPending_ = track;
         if (!shareInfo || track.metadataRead || std::chrono::steady_clock::now() >= historyDeadline_)
             FlushTargetHistory();
     }
 
-    bool EnsureConnected(drpc::DiscordServerClient& ipc, std::chrono::steady_clock::time_point& nextConnectAt) {
+    bool EnsureConnected(drpc::DiscordRPCClient& ipc, std::chrono::steady_clock::time_point& nextConnectAt) {
         if (ipc.IsConnected()) {
             if (ipc.PumpIncoming(stopEvent_)) return true;
+            if (!StopRequested()) drpc::LogEvent(drpc::LogLevel::Warning, "IPC",
+                "Discord IPC connection lost; retrying in 5 seconds");
             presence_ = {};
             nextConnectAt = std::chrono::steady_clock::now() + kIpcReconnectCooldown;
             return false;
@@ -1008,7 +1006,7 @@ private:
             drpc::LogEvent(drpc::LogLevel::Debug, "Progress", "Timeline cleared; reason=%s", reason);
     }
 
-    void ClearDiscordPresence(drpc::DiscordServerClient& ipc, std::chrono::steady_clock::time_point& nextConnectAt,
+    void ClearDiscordPresence(drpc::DiscordRPCClient& ipc, std::chrono::steady_clock::time_point& nextConnectAt,
         const char* reason) {
         if (!presence_.active) return;
         if (ipc.IsConnected()) {
@@ -1058,7 +1056,7 @@ private:
         presence_.progressSamples = 0;
     }
 
-    void SyncPresence(drpc::DiscordServerClient& ipc, std::chrono::steady_clock::time_point& nextConnectAt,
+    void SyncPresence(drpc::DiscordRPCClient& ipc, std::chrono::steady_clock::time_point& nextConnectAt,
         const drpc::Track& track, const std::string& coverUrl, const ProgressSample& sample, bool newTrack = false) {
         if (!EnsureConnected(ipc, nextConnectAt)) return;
         const bool showPaused = showPausedEnabled_.load();
@@ -1143,6 +1141,15 @@ private:
             return;
         }
 
+        if (!presence_.active || newTrack || presence_.details != payload.details ||
+            presence_.state != payload.state || presence_.largeText != payload.largeText) {
+            drpc::LogEvent(drpc::LogLevel::Info, "Session",
+                "Publishing track; deck=%d source=%s state=%s text=%s metadata=%s artwork=%s",
+                track.deck, SourceName(static_cast<int>((settings_.load() >> 8) & 0xff)),
+                track.playing ? "Playing" : "Paused", shareInfo ? "on" : "off",
+                shareInfo ? (track.metadataRead ? "complete" : "partial") : "skipped",
+                shareCover && !coverUrl.empty() ? "included" : "none");
+        }
         LogProgressSent(track, sample, payload, newTrack, progressChanged, nowSteady);
         presence_.active = true;
         presence_.playing = track.playing;
@@ -1161,9 +1168,13 @@ private:
         else if (staticChanged) presence_.nextProgressSyncAt = {};
     }
 
-    void Poll(drpc::DiscordServerClient& ipc, std::chrono::steady_clock::time_point& nextConnectAt,
+    void Poll(drpc::DiscordRPCClient& ipc, std::chrono::steady_clock::time_point& nextConnectAt,
         drpc::Track& previous, bool& published, ArtworkState& artwork) {
         RetryTargetHistory();
+        // 即使封面候选被取消或进入预听, 也按时写入已确认的曲目.
+        // Honor the metadata deadline even after artwork cancellation or entry into Sandbox.
+        if (historyPending_ && (std::chrono::steady_clock::now() >= historyDeadline_ || !(sharingFlags_.load() & 2u)))
+            FlushTargetHistory();
         const unsigned settings = settings_.load();
         const bool enabled = (settings & 1u) != 0;
 
@@ -1201,6 +1212,15 @@ private:
         }
 
         const bool changed = available && (!published || !sameCard(track, previous));
+        const auto source = SourceName(static_cast<int>((settings >> 8) & 0xff));
+        if (available && !track.detached) {
+            // 空队列只保留旧卡片, 不能把它误记为新的访问. / A retained card is not a new visit.
+            const auto& lastTarget = historyPending_ ? historyPending_ : historyRecorded_;
+            const bool selected = (!automatic || !current_.queue.empty()) &&
+                (!lastTarget || !SameHistoryTarget(*lastTarget, track));
+            if (selected && (StopRequested() || settings_.load() != settings || InSandbox(artwork))) return;
+            UpdateTargetHistory(track, (sharingFlags_.load() & 2u) != 0, selected, source);
+        }
         if (artwork.waitingTrack && !changed && !sameCard(track, *artwork.waitingTrack)) {
             artwork.Cancel();
             artwork.waitingTrack.reset();
@@ -1248,7 +1268,6 @@ private:
             return;
         }
 
-        const auto source = SourceName(static_cast<int>((settings >> 8) & 0xff));
         if (!enabled || !track.loaded) {
             FlushTargetHistory();
             historyRecorded_.reset();
@@ -1260,25 +1279,14 @@ private:
             artwork.activeUrl.clear();
             frozenProgress_.reset();
         } else {
-            const bool shareInfo = (sharingFlags_.load() & 2u) != 0;
             if (published && !previous.detached && track.detached)
-                drpc::LogEvent(drpc::LogLevel::Info, "Session", "Track detached from deck=%d; source=%s; card=%s",
-                    track.deck, source, showPausedEnabled_.load() ? "paused" : "hidden");
+                drpc::LogEvent(drpc::LogLevel::Info, "Session", "Track detached from deck=%d; source=%s; %s",
+                    track.deck, source, showPausedEnabled_.load() ? "retaining card as paused" : "hiding paused card");
             if (changed) {
                 artwork.activeUrl = together ? readyUrl : std::string{};
-                BeginTargetHistory(track);
                 if (together && !readyUrl.empty()) artwork.DiscardPrepared();
             }
-            if (changed || previous.deck != track.deck || previous.detached != track.detached ||
-                previous.metadataRead != track.metadataRead) {
-                drpc::LogEvent(drpc::LogLevel::Info, "Session",
-                    "Track selected; deck=%d source=%s state=%s text=%s metadata=%s artwork=%s detached=%s",
-                    track.deck, source, track.playing ? "Playing" : "Paused", shareInfo ? "on" : "off",
-                    shareInfo ? (track.metadataRead ? "complete" : "partial") : "skipped",
-                    artwork.activeUrl.empty() ? "default" : "included", track.detached ? "yes" : "no");
-            }
-            UpdateTargetHistory(track, shareInfo);
-            if (published && !changed && track.playing != previous.playing) {
+            if (!published || track.playing != previous.playing) {
                 drpc::LogEvent(drpc::LogLevel::Info, "Session",
                     "Playback state changed; deck=%d state=%s", track.deck, track.playing ? "Playing" : "Paused");
             }
@@ -1301,7 +1309,7 @@ private:
     }
 
     void Run() noexcept {
-        drpc::DiscordServerClient ipc;
+        drpc::DiscordRPCClient ipc;
         try {
             Log("Discord RPC worker initialized");
             drpc::Track previous;

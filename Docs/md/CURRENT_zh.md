@@ -54,6 +54,8 @@ Sandbox 的优先级高于 Current 选择. 进入 Sandbox 后, 插件保留进�
 
 ## 发布
 
-Current 选出有效 Deck 后, 插件才读取并发布该 Deck 的文字信息, 封面, 播放状态和进度到 Discord. TARGET 在成功确定具体 Deck 后显示对应编号.
+Current 确认选中新曲目后, 插件先记录选曲时间, 再等待封面. 例如从 A 切到 B, 在 B 的封面上传完成前又切回 A, 即使 Discord 没有显示 B, [曲目历史](FAQ_zh.md) 也会依次记录 A, B, A. 保留旧卡片或在 Sandbox 中预听不会新增记录.
+
+开启 `Publish Together` 后, 等待新封面期间 `TARGET` 可能仍显示上一个 Deck. 它表示插件当前为卡片关联的 Deck, 不代表 Discord 已展示该卡片.
 
 Current 的整体原则是: 最近正式进入混音的可听 Deck 优先; 音量阈值只负责准入; 已入队曲目由可听状态和路径决定是否留队; 没有新候选时保留上一首 (暂停或分离时遵循 `Show When Paused` 开关); 只有确认四个 Deck 全空后才彻底清空 Discord Rich Presence.

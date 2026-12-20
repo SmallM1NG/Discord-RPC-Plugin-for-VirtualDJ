@@ -37,12 +37,12 @@ std::string BuildHandshakeJson(std::string_view clientId);
 std::string BuildSetActivityJson(std::uint32_t pid, std::string_view nonce, const ActivityPayload& activity);
 std::string BuildClearActivityJson(std::uint32_t pid, std::string_view nonce);
 
-class DiscordServerClient {
+class DiscordRPCClient {
 public:
-    DiscordServerClient() = default;
-    ~DiscordServerClient();
-    DiscordServerClient(const DiscordServerClient&) = delete;
-    DiscordServerClient& operator=(const DiscordServerClient&) = delete;
+    DiscordRPCClient() = default;
+    ~DiscordRPCClient();
+    DiscordRPCClient(const DiscordRPCClient&) = delete;
+    DiscordRPCClient& operator=(const DiscordRPCClient&) = delete;
 
     bool Connect(std::string_view clientId, HANDLE stopEvent = nullptr);
     bool ConnectToPipe(std::wstring_view pipeName, std::string_view clientId, HANDLE stopEvent = nullptr);
@@ -57,6 +57,8 @@ public:
     bool ClearActivity(HANDLE stopEvent = nullptr);
 
 private:
+    bool TryPipe(std::wstring_view pipeName, std::string_view clientId, HANDLE stopEvent, const char*& reason);
+    bool ReportConnection(bool connected, const char* reason, HANDLE stopEvent, int slot = -1) noexcept;
     bool SendFrame(IpcOpcode opcode, std::string_view payload, HANDLE stopEvent);
     bool ReadFrame(IpcOpcode& opcode, std::string& payload, HANDLE stopEvent, DWORD timeoutMs);
     bool WriteAll(const void* data, DWORD length, HANDLE stopEvent, DWORD timeoutMs);
@@ -66,6 +68,8 @@ private:
 
     HANDLE pipe_ = INVALID_HANDLE_VALUE;
     HANDLE ioEvent_ = nullptr;
+    bool unavailable_ = false;
+    bool connectedBefore_ = false;
     std::uint64_t nonceCounter_ = 0;
 };
 

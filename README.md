@@ -87,7 +87,7 @@ Make sure the desktop **Discord** client is running and **Share your detected ac
 
 ### 1. Automatic Startup
 
-The plugin starts automatically with VirtualDJ by default. No manual activation is required. If Discord is not open yet or restarts later, the plugin reconnects silently every 5 seconds.
+The plugin starts automatically with VirtualDJ by default. If Discord is unavailable, the plugin retries every 5 seconds and logs the first connection failure and the eventual recovery.
 
 ### 2. Adjust Settings
 
@@ -98,7 +98,7 @@ To adjust the source or other settings, find **Discord RPC** in the Master effec
 </p>
 
 - **Enable Discord RPC** (`RPC ON` / `RPC OFF`): Enable or disable the plugin's functionality.
-- **TARGET**: Show the Deck currently being published to Discord. It displays `—` when no track is published or the card is detached.
+- **TARGET**: Shows the Deck assigned to the current activity, or `—` if no Deck is attached. A Deck number does not confirm that Discord is connected or showing the activity.
 - **Pin**: Switch the settings panel between docked and floating display.
 - **X**: Close the settings panel without disabling Discord RPC.
 - **Share Cover**: Share the track cover, enabled by default. Online tracks use cover URLs from VirtualDJ's main database; local covers are resized and uploaded to an anonymous image host. Disabling falls back to the default icon and cancels cover retrieval; re-enabling retrieves the cover for the current track.

@@ -23,7 +23,7 @@ Plugin code is stored under `Plugin/Discord RPC`.
 | File | Responsibility |
 | --- | --- |
 | [Discord RPC.cpp](../../Plugin/Discord%20RPC/Discord%20RPC.cpp) | Plugin entry point, settings, lifecycle, VirtualDJ queries, Discord IPC coordination, progress sync and target history |
-| [DiscordServerClient.h](../../Plugin/Discord%20RPC/DiscordServerClient.h) / [DiscordServerClient.cpp](../../Plugin/Discord%20RPC/DiscordServerClient.cpp) | Lightweight Win32 Named Pipe (`\\.\pipe\discord-ipc-0..9`) IPC client with `Listening` activity type, `status_display_type`, overlapped I/O cancellation and `PING`/`PONG` handling |
+| [DiscordRPCClient.h](../../Plugin/Discord%20RPC/DiscordRPCClient.h) / [DiscordRPCClient.cpp](../../Plugin/Discord%20RPC/DiscordRPCClient.cpp) | Lightweight Win32 Named Pipe (`\\.\pipe\discord-ipc-0..9`) IPC client with `Listening` activity type, `status_display_type`, overlapped I/O cancellation and `PING`/`PONG` handling |
 | [BridgeCore.h](../../Plugin/Discord%20RPC/BridgeCore.h) | Source mapping, Current selection, polling intervals, Display Mode, UTF-8 field normalization and timestamp calculation/debouncing |
 | [Cover.h](../../Plugin/Discord%20RPC/Cover.h) / [Cover.cpp](../../Plugin/Discord%20RPC/Cover.cpp) | Asynchronous artwork worker, embedded tags, VirtualDJ cover cache, main database URL lookup, WIC JPEG resizing, SHA-256 URL cache and WinHTTP multipart uploads |
 | [Logger.h](../../Plugin/Discord%20RPC/Logger.h) | English log formatting, synchronized writes and file-size handling |
@@ -36,7 +36,7 @@ Plugin code is stored under `Plugin/Discord RPC`.
 
 The plugin implements VirtualDJ's Basic interface (`IVdjPlugin8`) and uses the host query and command callbacks. It does not register DSP or StartStop interfaces, and enforces a process-wide single-instance guard (`g_owned`). VirtualDJ owns parameter persistence, while the custom XML panel exposes the registered controls. `Enable Discord RPC` starts and stops the bridge without unloading the plugin.
 
-The panel is embedded from `UI/Discord RPC.xml` and `UI/Discord RPC.png` as DLL resources. It uses VirtualDJ's `effect_button` and `effect_slider` actions, so the XML is only a presentation layer over the registered parameters. The fixed 220 × 360 layout can float or dock through `effect_dock_gui`; no separate native window or settings process is created. `TARGET` reads `$DiscordRPC_PublishedDeck`, which the bridge updates only after a concrete, attached Deck has been selected for publication. It therefore shows the actual published Deck rather than the `Source` setting itself.
+The panel is embedded from `UI/Discord RPC.xml` and `UI/Discord RPC.png` as DLL resources. It uses VirtualDJ's `effect_button` and `effect_slider` actions, so the XML is only a presentation layer over the registered parameters. The fixed 220 × 360 layout can float or dock through `effect_dock_gui`; no separate native window or settings process is created. `TARGET` reads `$DiscordRPC_PublishedDeck`. The bridge updates this variable after `SyncPresence` returns, even if IPC is unavailable. It identifies the Deck associated with the local activity, not an acknowledgement from Discord.
 
 The controls are registered in panel order: `Enable Discord RPC`, `Share Cover`, `Share Text`, `Share Progress`, `Show When Paused`, `Use Cover Cache`, `Publish Together`, `Source`, `Polling Interval`, `Volume Threshold` and `Display Mode`, followed by the developer and version buttons. VirtualDJ persists their values. `Show When Paused` and `Use Cover Cache` default to disabled, while all other switches default to enabled; `Source` defaults to `Current`, `Polling Interval` defaults to `100 ms`, `Volume Threshold` defaults to `80%`, and `Display Mode` defaults to `VirtualDJ`.
 
@@ -74,7 +74,7 @@ All source modes check `sandbox` before reading a Deck. During preview, the brid
 
 ## Discord IPC and Display Mode
 
-`DiscordServerClient` connects directly to the local desktop Discord named pipe (`\\.\pipe\discord-ipc-0` through `discord-ipc-9`) using `FILE_FLAG_OVERLAPPED`. When a pipe reports `ERROR_PIPE_BUSY`, it calls `WaitNamedPipeW` for up to 200 ms. All overlapped reads and writes wait on both the I/O event and the bridge stop event, calling `CancelIoEx` on timeout or shutdown so plugin termination never blocks on stalled pipe I/O. Handshake timeout is 2000 ms, frame I/O timeout is 1500 ms, and frame size is bounded to 256 KiB.
+`DiscordRPCClient` connects directly to the local desktop Discord named pipe (`\\.\pipe\discord-ipc-0` through `discord-ipc-9`) using `FILE_FLAG_OVERLAPPED`. When a pipe reports `ERROR_PIPE_BUSY`, it calls `WaitNamedPipeW` for up to 200 ms. All overlapped reads and writes wait on both the I/O event and the bridge stop event, calling `CancelIoEx` on timeout or shutdown so plugin termination never blocks on stalled pipe I/O. Handshake timeout is 2000 ms, frame I/O timeout is 1500 ms, and frame size is bounded to 256 KiB.
 
 Before sending `SET_ACTIVITY` (or clearing activity), `PumpIncoming` inspects pending bytes with `PeekNamedPipe` (up to 32 frames per pump), answers `PING` frames with `PONG`, logs `evt: ERROR` responses, and disconnects cleanly on `CLOSE`. Disconnects and failed connection attempts apply a 5-second reconnect cooldown (`kIpcReconnectCooldown`).
 
@@ -113,11 +113,15 @@ The bridge tracks the last published presence payload and skips `SET_ACTIVITY` w
 
 ## Target history
 
-After a new track is published, the bridge queues it for `Discord RPC Target History` beside the DLL. With `Share Text` enabled, the write waits for complete metadata for up to 2 seconds. Metadata recovery, disabling `Share Text`, switching to another track, clearing the Deck or stopping the bridge flushes the pending entry. If the deadline expires, the entry uses the fields already obtained and falls back to the filename stem when no title is available. A separate recorded-target check prevents recovery republishing from appending the same visit twice while still allowing a later visit to the same track. Failed file writes remain queued and retry every 5 seconds in publication order; the queue is bounded to 1024 records.
+The bridge records a visit in `Discord RPC Target History` when it validates the selected track, before waiting for artwork or connecting to Discord. It compares the path and source revision with the pending or last recorded visit, not the visible card. A return to A after selecting B counts as another visit even if B's artwork never finished uploading. Sandbox previews and retained cards do not start visits.
+
+With `Share Text` enabled, the bridge waits up to 2 seconds for complete metadata. Metadata recovery, disabling `Share Text`, switching tracks, clearing the Deck or stopping the bridge flushes the pending entry. If the title is missing, the bridge uses the filename stem. Failed writes retry every 5 seconds in selection order, with a limit of 1024 records.
 
 Files are named `YYYY-MM-DD.txt` using local dates. The first line is `HH:mm:ss Artist - Title`; the next line is the original track path. The bridge removes files older than 7 days once per day and retries cleanup after 1 minute if maintenance fails.
 
 ## Error handling and logging
+
+`[IPC] Discord IPC unavailable` logs the first failed connection attempt after scanning all pipe slots. `pipe_not_found` means no pipe was found; `access_denied`, `pipe_busy` and handshake errors distinguish other failures. Retries stay quiet until `Discord IPC connection restored`. `[Session] Track selected` marks local selection, while `Publishing track` follows a successful IPC send, not a display acknowledgement.
 
 If `SetActivity` or `PumpIncoming` fails, the IPC client disconnects, clears cached presence state and retries connection after the 5-second cooldown. Unexpected exceptions inside a poll cycle are caught, logged, and clear published state cleanly. If the bridge worker exits after a fatal error, the parameter string asks the user to re-enable Discord RPC; re-enabling joins the stopped worker and starts a replacement. An `ArtworkWorker` that exits unexpectedly is restarted by the next artwork request.
 

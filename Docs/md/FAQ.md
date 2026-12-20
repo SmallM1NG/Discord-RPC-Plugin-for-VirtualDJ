@@ -41,6 +41,8 @@ During normal playback, the plugin does not send redundant IPC updates. State, t
 
 Find the latest `Session started` banner and check `Config` for the settings in effect at startup. `[Session]` shows track changes, `[IPC]` covers the Discord connection and `[Progress]` shows when the plugin sends or clears timestamps. During normal playback, a gap between progress entries is expected.
 
-**7.** <b style="font-size: 1.15em">Q:</b> <b style="font-size: 1.15em">Where is the shared-track history stored?</b>
+**7.** <b style="font-size: 1.15em">Q:</b> <b style="font-size: 1.15em">Where is the track history stored?</b>
 
-&emsp;**A:** The plugin creates a **Discord RPC Target History** folder beside the DLL. Each shared track is appended to a `YYYY-MM-DD.txt` file: the first line contains the local time and `Artist - Title`, and the second line contains the track path. Files older than 7 days are removed automatically.
+&emsp;**A:** The plugin creates a **Discord RPC Target History** folder beside the DLL. Each entry in `YYYY-MM-DD.txt` contains the local selection time and `Artist - Title` on the first line and the track path on the second. The plugin deletes files older than 7 days.
+
+History records tracks selected by the plugin, even if you switch tracks while a cover is uploading or Discord is offline. An entry does not mean Discord displayed the track. Sandbox previews do not appear in history.
