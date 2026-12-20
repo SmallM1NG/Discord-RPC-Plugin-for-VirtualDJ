@@ -97,10 +97,10 @@
   </ItemDefinitionGroup>
   <ItemGroup>
     <ClCompile Include="Discord RPC.cpp" />
-    <ClCompile Include="DiscordIpc.cpp" />
+    <ClCompile Include="DiscordServerClient.cpp" />
     <ClCompile Include="Cover.cpp" />
     <ClInclude Include="Logger.h" />
-    <ClInclude Include="DiscordIpc.h" />
+    <ClInclude Include="DiscordServerClient.h" />
     <ResourceCompile Include="Discord RPC.rc" />
     <None Include="ThirdPartyNotices.txt" />
     <None Include="UI\Discord RPC.xml" />

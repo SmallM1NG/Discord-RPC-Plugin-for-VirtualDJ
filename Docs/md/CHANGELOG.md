@@ -2,6 +2,15 @@
 
 **English** · [中文](CHANGELOG_zh.md)
 
+## v0.2.1
+
+### 🤨 What's Changed
+
+#### ⚡ Improved
+
+- Added a session banner and configuration snapshot to `Discord RPC.log`. Track events now show the source, Deck, playback state, metadata and cover status. The log also explains when a track detaches or the plugin clears the activity or its timestamps.
+- Progress entries now show the playback position and duration, drift and trigger reason only when the plugin sends timestamps to Discord. Playback synchronization and update frequency are unchanged.
+
 ## v0.2.0
 
 ### 🤨 What's Changed

@@ -2,7 +2,7 @@
 
 **English** · [中文](DEVELOPMENT_zh.md)
 
-This document describes the v0.2.0 implementation. See the [FAQ](FAQ.md) for user-facing behavior and the [changelog](CHANGELOG.md) for release-level changes.
+This document describes the v0.2.1 implementation. See the [FAQ](FAQ.md) for user-facing behavior and the [changelog](CHANGELOG.md) for release-level changes.
 
 ## Build requirements
 
@@ -23,7 +23,7 @@ Plugin code is stored under `Plugin/Discord RPC`.
 | File | Responsibility |
 | --- | --- |
 | [Discord RPC.cpp](../../Plugin/Discord%20RPC/Discord%20RPC.cpp) | Plugin entry point, settings, lifecycle, VirtualDJ queries, Discord IPC coordination, progress sync and target history |
-| [DiscordIpc.h](../../Plugin/Discord%20RPC/DiscordIpc.h) / [DiscordIpc.cpp](../../Plugin/Discord%20RPC/DiscordIpc.cpp) | Lightweight Win32 Named Pipe (`\\.\pipe\discord-ipc-0..9`) IPC client with `Listening` activity type, `status_display_type`, overlapped I/O cancellation and `PING`/`PONG` handling |
+| [DiscordServerClient.h](../../Plugin/Discord%20RPC/DiscordServerClient.h) / [DiscordServerClient.cpp](../../Plugin/Discord%20RPC/DiscordServerClient.cpp) | Lightweight Win32 Named Pipe (`\\.\pipe\discord-ipc-0..9`) IPC client with `Listening` activity type, `status_display_type`, overlapped I/O cancellation and `PING`/`PONG` handling |
 | [BridgeCore.h](../../Plugin/Discord%20RPC/BridgeCore.h) | Source mapping, Current selection, polling intervals, Display Mode, UTF-8 field normalization and timestamp calculation/debouncing |
 | [Cover.h](../../Plugin/Discord%20RPC/Cover.h) / [Cover.cpp](../../Plugin/Discord%20RPC/Cover.cpp) | Asynchronous artwork worker, embedded tags, VirtualDJ cover cache, main database URL lookup, WIC JPEG resizing, SHA-256 URL cache and WinHTTP multipart uploads |
 | [Logger.h](../../Plugin/Discord%20RPC/Logger.h) | English log formatting, synchronized writes and file-size handling |
@@ -74,7 +74,7 @@ All source modes check `sandbox` before reading a Deck. During preview, the brid
 
 ## Discord IPC and Display Mode
 
-`DiscordIpcClient` connects directly to the local desktop Discord named pipe (`\\.\pipe\discord-ipc-0` through `discord-ipc-9`) using `FILE_FLAG_OVERLAPPED`. When a pipe reports `ERROR_PIPE_BUSY`, it calls `WaitNamedPipeW` for up to 200 ms. All overlapped reads and writes wait on both the I/O event and the bridge stop event, calling `CancelIoEx` on timeout or shutdown so plugin termination never blocks on stalled pipe I/O. Handshake timeout is 2000 ms, frame I/O timeout is 1500 ms, and frame size is bounded to 256 KiB.
+`DiscordServerClient` connects directly to the local desktop Discord named pipe (`\\.\pipe\discord-ipc-0` through `discord-ipc-9`) using `FILE_FLAG_OVERLAPPED`. When a pipe reports `ERROR_PIPE_BUSY`, it calls `WaitNamedPipeW` for up to 200 ms. All overlapped reads and writes wait on both the I/O event and the bridge stop event, calling `CancelIoEx` on timeout or shutdown so plugin termination never blocks on stalled pipe I/O. Handshake timeout is 2000 ms, frame I/O timeout is 1500 ms, and frame size is bounded to 256 KiB.
 
 Before sending `SET_ACTIVITY` (or clearing activity), `PumpIncoming` inspects pending bytes with `PeekNamedPipe` (up to 32 frames per pump), answers `PING` frames with `PONG`, logs `evt: ERROR` responses, and disconnects cleanly on `CLOSE`. Disconnects and failed connection attempts apply a 5-second reconnect cooldown (`kIpcReconnectCooldown`).
 
@@ -122,3 +122,5 @@ Files are named `YYYY-MM-DD.txt` using local dates. The first line is `HH:mm:ss 
 If `SetActivity` or `PumpIncoming` fails, the IPC client disconnects, clears cached presence state and retries connection after the 5-second cooldown. Unexpected exceptions inside a poll cycle are caught, logged, and clear published state cleanly. If the bridge worker exits after a fatal error, the parameter string asks the user to re-enable Discord RPC; re-enabling joins the stopped worker and starts a replacement. An `ArtworkWorker` that exits unexpectedly is restarted by the next artwork request.
 
 `Logger.h` serializes English records to `Discord RPC.log` beside the DLL. Each record contains a UTC timestamp, severity, category, process ID, thread ID and message (omitting full track paths and URLs). If the next write would exceed 10 MiB, the file is cleared before that record is written. Open or write failures disable file logging without changing plugin behavior.
+
+Each enable starts a `[Lifecycle]` section with a version banner and a `Config` snapshot. `[Session]` describes local track selection, not confirmation from Discord. `[Progress] Timeline sent` follows a successful IPC send with timestamps. It reports position and duration, the trigger (`reason`), signed drift in milliseconds, sample count (`samples`) and seconds since the previous send (`dt`). Positive drift means the new position is ahead of the previous projection. `Timeline cleared` records why the timestamps were removed. Unchanged polls produce no progress entries.

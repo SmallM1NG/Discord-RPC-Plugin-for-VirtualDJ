@@ -56,7 +56,7 @@ This plugin supports only **VirtualDJ 2021 and later on Windows x64**, requires 
 <ol>
 <li>
 
-Download the **dll** file from the latest [release](https://github.com/SmallM1NG/Discord-RPC-Plugin-for-VirtualDJ/releases/latest) (currently [v0.2.0](https://github.com/SmallM1NG/Discord-RPC-Plugin-for-VirtualDJ/releases/tag/v0.2.0)).
+Download the **dll** file from the latest [release](https://github.com/SmallM1NG/Discord-RPC-Plugin-for-VirtualDJ/releases/latest) (currently [v0.2.1](https://github.com/SmallM1NG/Discord-RPC-Plugin-for-VirtualDJ/releases/tag/v0.2.1)).
 
 </li>
 <li>

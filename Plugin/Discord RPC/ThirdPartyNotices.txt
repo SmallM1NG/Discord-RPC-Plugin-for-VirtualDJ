@@ -1,4 +1,4 @@
-﻿VirtualDJ Discord RPC Bridge 0.2.0 — third-party notices
+﻿VirtualDJ Discord RPC Bridge 0.2.1 — third-party notices
 
 TagLib 2.2 — Copyright TagLib authors.
 Used unmodified under the Mozilla Public License 1.1 alternative.
@@ -551,4 +551,3 @@ Copyright notice:
   jloup@gzip.org          madler@alumni.caltech.edu
 
 VirtualDJ SDK headers: Copyright Atomix Productions. Official SDK: https://virtualdj.com/developers/VirtualDJ8_SDK_20211003.zip
-

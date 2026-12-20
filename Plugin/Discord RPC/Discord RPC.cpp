@@ -2,7 +2,7 @@
 #include "vdjPlugin8.h"
 #include "BridgeCore.h"
 #include "Cover.h"
-#include "DiscordIpc.h"
+#include "DiscordServerClient.h"
 #include "Logger.h"
 #include "resource.h"
 
@@ -79,7 +79,7 @@ std::int64_t NowEpochMs() noexcept {
 }
 
 std::atomic<bool> g_owned{false};
-constexpr char kVersion[] = "0.2.0";
+constexpr char kVersion[] = "0.2.1";
 const std::string kVersionTag = std::string("v") + kVersion;
 const std::string kVersionLabel = std::string("Version ") + kVersionTag;
 const std::string kProjectUrl = "https://github.com/SmallM1NG/Discord-RPC-Plugin-for-VirtualDJ";
@@ -112,6 +112,16 @@ enum ParameterId : int {
     DeveloperParameter,
     VersionParameter
 };
+
+// 日志按百分之一秒显示, 原始毫秒值另行保留. / Show centiseconds alongside the raw millisecond values.
+void FormatClockMs(char (&text)[32], std::int64_t ms) noexcept {
+    const auto cs = (ms + 5) / 10;
+    const auto seconds = cs / 100;
+    const auto minutes = seconds / 60;
+    if (minutes >= 60)
+        sprintf_s(text, "%lld:%02lld:%02lld.%02lld", minutes / 60, minutes % 60, seconds % 60, cs % 100);
+    else sprintf_s(text, "%02lld:%02lld.%02lld", minutes, seconds % 60, cs % 100);
+}
 
 void Log(const char* message, HRESULT hr = S_OK) noexcept {
     if (hr == S_OK) drpc::LogEvent(drpc::LogLevel::Info, "Bridge", "%s", message);
@@ -237,13 +247,16 @@ public:
                 return error;
             }
 
+            drpc::LogEvent(drpc::LogLevel::Info, "Lifecycle",
+                "=== Session started: Discord RPC v%s (x64, UTC) ===", kVersion);
+            drpc::LogEvent(drpc::LogLevel::Info, "Lifecycle",
+                "Config: source=%s polling=%ums volume_threshold=%d%% display_mode=%s features=[cover=%s text=%s progress=%s show_paused=%s cache=%s together=%s]",
+                SourceName(drpc::DeckFromSlider(deck_)), pollingMs_.load(), thresholdPercent_.load(),
+                drpc::DisplayModeName(displayModeValue_.load()), shareCover_ ? "on" : "off", shareInfo_ ? "on" : "off",
+                shareProgress_ ? "on" : "off", showWhenPaused_ ? "on" : "off",
+                coverCache_ ? "on" : "off", publishTogether_ ? "on" : "off");
             workerRunning_.store(true);
             worker_ = std::thread([this] { Run(); });
-            Log("Enable Discord RPC: worker started");
-            drpc::LogEvent(drpc::LogLevel::Info, "Lifecycle",
-                "Discord RPC enabled; source=%s; polling interval=%u ms; display_mode=%s; platform=64-bit; timestamps=UTC",
-                SourceName(drpc::DeckFromSlider(deck_)), pollingMs_.load(),
-                drpc::DisplayModeName(displayModeValue_.load()));
             return S_OK;
         } catch (...) {
             Log("Discord RPC startup failed", E_FAIL);
@@ -312,8 +325,6 @@ public:
         }
         if (id == PollingParameter) {
             polling_ = std::isfinite(polling_) ? std::clamp(polling_, 0.f, 1.f) : drpc::DefaultPollingValue;
-            drpc::LogEvent(drpc::LogLevel::Info, "Settings", "Polling Interval changed; milliseconds=%u",
-                drpc::PollingMilliseconds(polling_));
         }
         if (PublishSettings()) Wake();
         return S_OK;
@@ -414,6 +425,8 @@ private:
         std::optional<std::int64_t> lastSentEndMs;
         std::optional<std::int64_t> lastPausedElapsedMs;
         std::chrono::steady_clock::time_point nextProgressSyncAt{};
+        std::chrono::steady_clock::time_point lastProgressAt{};
+        unsigned progressSamples = 0;
     } presence_;
 
     std::optional<drpc::Track> historyPending_;
@@ -478,6 +491,8 @@ private:
 
         const unsigned interval = drpc::PollingMilliseconds(polling_);
         const bool intervalChanged = pollingMs_.exchange(interval) != interval;
+        if (intervalChanged) drpc::LogEvent(drpc::LogLevel::Info, "Settings",
+            "Polling Interval changed; milliseconds=%u", interval);
         const bool progressChanged = progressEnabled_.exchange(shareProgress_ != 0) != (shareProgress_ != 0);
         if (progressChanged) drpc::LogEvent(drpc::LogLevel::Info, "Settings",
             "Share Progress changed; state=%s", shareProgress_ ? "Enabled" : "Disabled");
@@ -731,29 +746,40 @@ private:
         return track;
     }
 
-    std::optional<drpc::ProgressTiming> ReadAdjustedProgress(const drpc::Track& track) {
-        if (!progressEnabled_.load() || !track.loaded) return std::nullopt;
+    struct ProgressSample {
+        std::optional<drpc::ProgressTiming> timing;
+        const char* missingReason;
+    };
+
+    ProgressSample FrozenProgress() const {
+        if (!progressEnabled_.load()) return {{}, "disabled"};
+        return {frozenProgress_, "no_snapshot"};
+    }
+
+    ProgressSample ReadAdjustedProgress(const drpc::Track& track) {
+        if (!progressEnabled_.load()) return {{}, "disabled"};
+        if (!track.loaded) return {{}, "unloaded"};
         if (track.detached) {
-            if (frozenProgress_ && frozenProgressTrack_.SameIdentity(track)) return frozenProgress_;
-            return std::nullopt;
+            if (frozenProgressTrack_.SameIdentity(track)) return {frozenProgress_, "no_snapshot"};
+            return {{}, "detached"};
         }
         const auto prefix = "deck " + std::to_string(track.deck) + " ";
         double elapsed{}, total{}, reverse{};
         if (!Number(prefix + "get_time 'elapsed'", elapsed) ||
             !Number(prefix + "get_time 'total'", total) ||
             !Number(prefix + "reverse", reverse))
-            return std::nullopt;
+            return {{}, "query_failed"};
         double loaded{};
         if (!Number(prefix + "loaded", loaded) || !loaded ||
             Text(prefix + "get_filepath") != track.path)
-            return std::nullopt;
+            return {{}, "validation_changed"};
         auto timing = drpc::MakeAdjustedProgress(elapsed, total, reverse != 0);
         if (timing) {
             frozenProgress_ = timing;
             frozenProgressTrack_ = track;
             frozenProgressAt_ = std::chrono::steady_clock::now();
         }
-        return timing;
+        return {timing, reverse != 0 ? "reverse" : "invalid_time"};
     }
 
     struct ArtworkState {
@@ -952,7 +978,7 @@ private:
             FlushTargetHistory();
     }
 
-    bool EnsureConnected(drpc::DiscordIpcClient& ipc, std::chrono::steady_clock::time_point& nextConnectAt) {
+    bool EnsureConnected(drpc::DiscordServerClient& ipc, std::chrono::steady_clock::time_point& nextConnectAt) {
         if (ipc.IsConnected()) {
             if (ipc.PumpIncoming(stopEvent_)) return true;
             presence_ = {};
@@ -976,21 +1002,68 @@ private:
         return false;
     }
 
-    void ClearDiscordPresence(drpc::DiscordIpcClient& ipc, std::chrono::steady_clock::time_point& nextConnectAt) {
+    void LogActivityCleared(const char* reason) const noexcept {
+        drpc::LogEvent(drpc::LogLevel::Info, "Session", "Activity clear sent; reason=%s", reason);
+        if (presence_.hasTimestamps)
+            drpc::LogEvent(drpc::LogLevel::Debug, "Progress", "Timeline cleared; reason=%s", reason);
+    }
+
+    void ClearDiscordPresence(drpc::DiscordServerClient& ipc, std::chrono::steady_clock::time_point& nextConnectAt,
+        const char* reason) {
         if (!presence_.active) return;
-        if (ipc.IsConnected() && !ipc.ClearActivity(stopEvent_)) {
-            ipc.Disconnect();
-            nextConnectAt = std::chrono::steady_clock::now() + kIpcReconnectCooldown;
+        if (ipc.IsConnected()) {
+            if (ipc.ClearActivity(stopEvent_)) LogActivityCleared(reason);
+            else {
+                drpc::LogEvent(drpc::LogLevel::Warning, "IPC", "Activity clear failed; reason=%s", reason);
+                ipc.Disconnect();
+                nextConnectAt = std::chrono::steady_clock::now() + kIpcReconnectCooldown;
+            }
         }
         presence_ = {};
     }
 
-    void SyncPresence(drpc::DiscordIpcClient& ipc, std::chrono::steady_clock::time_point& nextConnectAt,
-        const drpc::Track& track, const std::string& coverUrl, const std::optional<drpc::ProgressTiming>& progress) {
+    // 仅在 IPC 发送成功后记录, 不额外查询宿主. / Log successful sends only, without extra host queries.
+    void LogProgressSent(const drpc::Track& track, const ProgressSample& sample,
+        const drpc::ActivityPayload& payload, bool newTrack, bool correction,
+        std::chrono::steady_clock::time_point now) noexcept {
+        if (!sample.timing) {
+            if (presence_.hasTimestamps)
+                drpc::LogEvent(drpc::LogLevel::Debug, "Progress", "Timeline cleared; reason=%s", sample.missingReason);
+            presence_.progressSamples = 0;
+            return;
+        }
+        const auto& timing = *sample.timing;
+        const bool stateChanged = presence_.playing != track.playing;
+        const char* reason = !presence_.active ? "initial" : newTrack ? "identity" :
+            stateChanged ? "state" : !presence_.hasTimestamps ? "restored" : correction ? "drift" :
+            presence_.largeImage != payload.largeImage ? "artwork" : "activity";
+        // 正值表示新位置更靠前. / Positive drift means the new position is further ahead.
+        std::int64_t drift = 0;
+        if (!newTrack && !stateChanged && presence_.hasTimestamps) {
+            if (track.playing && presence_.lastSentEndMs && payload.endMs)
+                drift = *presence_.lastSentEndMs - *payload.endMs;
+            else if (!track.playing && presence_.lastPausedElapsedMs)
+                drift = timing.elapsedMs - *presence_.lastPausedElapsedMs;
+        }
+        const double interval = presence_.hasTimestamps ?
+            std::chrono::duration<double>(now - presence_.lastProgressAt).count() : 0.0;
+        char position[32]{}, duration[32]{};
+        FormatClockMs(position, timing.elapsedMs);
+        FormatClockMs(duration, timing.totalMs);
+        drpc::LogEvent(drpc::LogLevel::Debug, "Progress",
+            "Timeline sent; deck=%d state=%s reason=%s pos=%s/%s (%lld/%lldms) drift=%+lldms mode=Adjusted samples=%u dt=%.2fs",
+            track.deck, track.playing ? "Playing" : "Paused", reason, position, duration,
+            timing.elapsedMs, timing.totalMs, drift, presence_.progressSamples, interval);
+        presence_.lastProgressAt = now;
+        presence_.progressSamples = 0;
+    }
+
+    void SyncPresence(drpc::DiscordServerClient& ipc, std::chrono::steady_clock::time_point& nextConnectAt,
+        const drpc::Track& track, const std::string& coverUrl, const ProgressSample& sample, bool newTrack = false) {
         if (!EnsureConnected(ipc, nextConnectAt)) return;
         const bool showPaused = showPausedEnabled_.load();
         if (!track.loaded || (!track.playing && !showPaused)) {
-            ClearDiscordPresence(ipc, nextConnectAt);
+            ClearDiscordPresence(ipc, nextConnectAt, !track.loaded ? "unloaded" : track.detached ? "detached" : "paused");
             return;
         }
 
@@ -1020,8 +1093,10 @@ private:
 
         std::optional<std::int64_t> nextEndMs;
         std::optional<std::int64_t> nextPausedElapsedMs;
+        const auto& progress = sample.timing;
         const bool hasTimestamps = progress.has_value();
         if (hasTimestamps) {
+            ++presence_.progressSamples;
             const auto nowEpoch = NowEpochMs();
             if (track.playing) {
                 const auto ts = drpc::CalcPlayingTimestamps(nowEpoch, *progress);
@@ -1068,6 +1143,7 @@ private:
             return;
         }
 
+        LogProgressSent(track, sample, payload, newTrack, progressChanged, nowSteady);
         presence_.active = true;
         presence_.playing = track.playing;
         presence_.statusDisplayType = payload.statusDisplayType;
@@ -1085,7 +1161,7 @@ private:
         else if (staticChanged) presence_.nextProgressSyncAt = {};
     }
 
-    void Poll(drpc::DiscordIpcClient& ipc, std::chrono::steady_clock::time_point& nextConnectAt,
+    void Poll(drpc::DiscordServerClient& ipc, std::chrono::steady_clock::time_point& nextConnectAt,
         drpc::Track& previous, bool& published, ArtworkState& artwork) {
         RetryTargetHistory();
         const unsigned settings = settings_.load();
@@ -1098,10 +1174,7 @@ private:
         }
 
         if (enabled && InSandbox(artwork)) {
-            if (published) {
-                const auto progress = progressEnabled_.load() ? frozenProgress_ : std::nullopt;
-                SyncPresence(ipc, nextConnectAt, previous, artwork.activeUrl, progress);
-            }
+            if (published) SyncPresence(ipc, nextConnectAt, previous, artwork.activeUrl, FrozenProgress());
             return;
         }
 
@@ -1123,10 +1196,7 @@ private:
                 artwork.Cancel();
                 artwork.waitingTrack.reset();
             }
-            if (published) {
-                const auto progress = progressEnabled_.load() ? frozenProgress_ : std::nullopt;
-                SyncPresence(ipc, nextConnectAt, previous, artwork.activeUrl, progress);
-            }
+            if (published) SyncPresence(ipc, nextConnectAt, previous, artwork.activeUrl, FrozenProgress());
             return;
         }
 
@@ -1164,10 +1234,7 @@ private:
             if (settings_.load() != settings || StopRequested()) return;
             if (artwork.pending && !artwork.waitExpired && publishTogetherEnabled_.load() && (sharingFlags_.load() & 1u)) {
                 artwork.waitingTrack = std::move(track);
-                if (published) {
-                    const auto progress = progressEnabled_.load() ? frozenProgress_ : std::nullopt;
-                    SyncPresence(ipc, nextConnectAt, previous, artwork.activeUrl, progress);
-                }
+                if (published) SyncPresence(ipc, nextConnectAt, previous, artwork.activeUrl, FrozenProgress());
                 return;
             }
             if (!(sharingFlags_.load() & 1u) || coverRevision_.load() != artwork.revision) {
@@ -1181,27 +1248,37 @@ private:
             return;
         }
 
+        const auto source = SourceName(static_cast<int>((settings >> 8) & 0xff));
         if (!enabled || !track.loaded) {
             FlushTargetHistory();
             historyRecorded_.reset();
-            if (published) Log("Deck empty; cleared Discord RPC status");
-            ClearDiscordPresence(ipc, nextConnectAt);
+            if (published && enabled) drpc::LogEvent(drpc::LogLevel::Info, "Session",
+                "Deck empty; source=%s; previous_deck=%d", source, previous.deck);
+            ClearDiscordPresence(ipc, nextConnectAt, enabled ? "unloaded" : "disabled");
             published = false;
             artwork.Cancel();
             artwork.activeUrl.clear();
             frozenProgress_.reset();
         } else {
             const bool shareInfo = (sharingFlags_.load() & 2u) != 0;
+            if (published && !previous.detached && track.detached)
+                drpc::LogEvent(drpc::LogLevel::Info, "Session", "Track detached from deck=%d; source=%s; card=%s",
+                    track.deck, source, showPausedEnabled_.load() ? "paused" : "hidden");
             if (changed) {
                 artwork.activeUrl = together ? readyUrl : std::string{};
-                drpc::LogEvent(drpc::LogLevel::Info, "Session",
-                    "Publishing track information; deck=%d; artwork=%s",
-                    track.deck, !artwork.activeUrl.empty() ? "included" : "default");
                 BeginTargetHistory(track);
                 if (together && !readyUrl.empty()) artwork.DiscardPrepared();
             }
+            if (changed || previous.deck != track.deck || previous.detached != track.detached ||
+                previous.metadataRead != track.metadataRead) {
+                drpc::LogEvent(drpc::LogLevel::Info, "Session",
+                    "Track selected; deck=%d source=%s state=%s text=%s metadata=%s artwork=%s detached=%s",
+                    track.deck, source, track.playing ? "Playing" : "Paused", shareInfo ? "on" : "off",
+                    shareInfo ? (track.metadataRead ? "complete" : "partial") : "skipped",
+                    artwork.activeUrl.empty() ? "default" : "included", track.detached ? "yes" : "no");
+            }
             UpdateTargetHistory(track, shareInfo);
-            if (!published || track.playing != previous.playing) {
+            if (published && !changed && track.playing != previous.playing) {
                 drpc::LogEvent(drpc::LogLevel::Info, "Session",
                     "Playback state changed; deck=%d state=%s", track.deck, track.playing ? "Playing" : "Paused");
             }
@@ -1209,12 +1286,12 @@ private:
                 auto separateUrl = !readyUrl.empty() ? readyUrl : PrepareArtwork(track, newVisit, artwork, settings, false);
                 if (!separateUrl.empty()) {
                     artwork.activeUrl = std::move(separateUrl);
-                    Log("Artwork URL published");
+                    drpc::LogEvent(drpc::LogLevel::Info, "Artwork", "Cover URL ready; deck=%d", track.deck);
                 }
                 if (!readyUrl.empty()) artwork.DiscardPrepared();
             }
             const auto progress = ReadAdjustedProgress(track);
-            SyncPresence(ipc, nextConnectAt, track, artwork.activeUrl, progress);
+            SyncPresence(ipc, nextConnectAt, track, artwork.activeUrl, progress, changed);
             published = true;
         }
 
@@ -1224,7 +1301,7 @@ private:
     }
 
     void Run() noexcept {
-        drpc::DiscordIpcClient ipc;
+        drpc::DiscordServerClient ipc;
         try {
             Log("Discord RPC worker initialized");
             drpc::Track previous;
@@ -1262,7 +1339,7 @@ private:
                     artwork.Cancel();
                     artwork.activeUrl.clear();
                     artwork.waitingTrack.reset();
-                    ClearDiscordPresence(ipc, nextConnectAt);
+                    ClearDiscordPresence(ipc, nextConnectAt, "update_error");
                     UpdateDeckIndicator(0);
                 }
 
@@ -1283,7 +1360,9 @@ private:
         }
         FlushTargetHistory();
         if (ipc.IsConnected()) {
-            ipc.ClearActivity(nullptr);
+            if (!ipc.ClearActivity(nullptr))
+                drpc::LogEvent(drpc::LogLevel::Warning, "IPC", "Activity clear failed; reason=shutdown");
+            else if (presence_.active) LogActivityCleared("shutdown");
             ipc.Disconnect();
         }
         workerRunning_.store(false);

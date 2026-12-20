@@ -185,7 +185,7 @@ std::string BuildMultipartBody(const std::vector<std::pair<std::string, std::str
 std::string PostMultipart(const wchar_t* host, const wchar_t* target,
     const std::string& body, const Cancelled& cancelled, std::chrono::milliseconds timeout) {
     if (body.empty() || cancelled()) return {};
-    Http session(WinHttpOpen(L"VirtualDJ-DiscordRPC/0.2.0", WINHTTP_ACCESS_TYPE_AUTOMATIC_PROXY,
+    Http session(WinHttpOpen(L"VirtualDJ-DiscordRPC/0.2.1", WINHTTP_ACCESS_TYPE_AUTOMATIC_PROXY,
         WINHTTP_NO_PROXY_NAME, WINHTTP_NO_PROXY_BYPASS, WINHTTP_FLAG_ASYNC));
     if (!session) return {};
     WinHttpSetTimeouts(session.get(), 3000, 3000, 5000, 5000);

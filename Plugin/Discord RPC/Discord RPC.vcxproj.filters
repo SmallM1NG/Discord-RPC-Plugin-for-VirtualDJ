@@ -16,13 +16,13 @@
   </ItemGroup>
   <ItemGroup>
     <ClCompile Include="Discord RPC.cpp"><Filter>源文件</Filter></ClCompile>
-    <ClCompile Include="DiscordIpc.cpp"><Filter>源文件</Filter></ClCompile>
+    <ClCompile Include="DiscordServerClient.cpp"><Filter>源文件</Filter></ClCompile>
     <ClCompile Include="Cover.cpp"><Filter>源文件</Filter></ClCompile>
     <ResourceCompile Include="Discord RPC.rc"><Filter>资源文件</Filter></ResourceCompile>
     <None Include="UI\Discord RPC.xml"><Filter>资源文件</Filter></None>
     <None Include="UI\Discord RPC.png"><Filter>资源文件</Filter></None>
     <ClInclude Include="resource.h"><Filter>头文件</Filter></ClInclude>
-    <ClInclude Include="DiscordIpc.h"><Filter>头文件</Filter></ClInclude>
+    <ClInclude Include="DiscordServerClient.h"><Filter>头文件</Filter></ClInclude>
     <ClInclude Include="Cover.h"><Filter>头文件</Filter></ClInclude>
     <ClInclude Include="BridgeCore.h"><Filter>头文件</Filter></ClInclude>
     <ClInclude Include="Logger.h"><Filter>头文件</Filter></ClInclude>

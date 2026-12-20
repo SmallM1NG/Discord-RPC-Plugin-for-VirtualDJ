@@ -39,6 +39,8 @@ During normal playback, the plugin does not send redundant IPC updates. State, t
 
 &emsp;**A:** Logs are saved as **Discord RPC.log** in the same folder as the DLL. They are written in English and include UTC timestamps, severity levels, categories, process/thread IDs and diagnostic messages (omitting full track paths and URLs). Once the log exceeds 10 MiB, it is cleared and writing starts again.
 
+Find the latest `Session started` banner and check `Config` for the settings in effect at startup. `[Session]` shows track changes, `[IPC]` covers the Discord connection and `[Progress]` shows when the plugin sends or clears timestamps. During normal playback, a gap between progress entries is expected.
+
 **7.** <b style="font-size: 1.15em">Q:</b> <b style="font-size: 1.15em">Where is the shared-track history stored?</b>
 
 &emsp;**A:** The plugin creates a **Discord RPC Target History** folder beside the DLL. Each shared track is appended to a `YYYY-MM-DD.txt` file: the first line contains the local time and `Artist - Title`, and the second line contains the track path. Files older than 7 days are removed automatically.

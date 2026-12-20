@@ -2,7 +2,7 @@
 
 [English](DEVELOPMENT.md) · **中文**
 
-本文说明 v0.2.0 的实现. 用户可见行为参见 [FAQ](FAQ_zh.md), 版本变更参见[更改日志](CHANGELOG_zh.md).
+本文说明 v0.2.1 的实现. 用户可见行为参见 [FAQ](FAQ_zh.md), 版本变更参见[更改日志](CHANGELOG_zh.md).
 
 ## 构建基础
 
@@ -23,7 +23,7 @@
 | 文件 | 职责 |
 | --- | --- |
 | [Discord RPC.cpp](../../Plugin/Discord%20RPC/Discord%20RPC.cpp) | 插件入口, 设置, 生命周期, VirtualDJ 查询, Discord IPC 协调, 进度同步与目标历史 |
-| [DiscordIpc.h](../../Plugin/Discord%20RPC/DiscordIpc.h) / [DiscordIpc.cpp](../../Plugin/Discord%20RPC/DiscordIpc.cpp) | 轻量 Win32 Named Pipe (`\\.\pipe\discord-ipc-0..9`) IPC 客户端, 支持 `Listening` 活动类型, `status_display_type`, 重叠 I/O 取消与 `PING`/`PONG` 响应 |
+| [DiscordServerClient.h](../../Plugin/Discord%20RPC/DiscordServerClient.h) / [DiscordServerClient.cpp](../../Plugin/Discord%20RPC/DiscordServerClient.cpp) | 轻量 Win32 Named Pipe (`\\.\pipe\discord-ipc-0..9`) IPC 客户端, 支持 `Listening` 活动类型, `status_display_type`, 重叠 I/O 取消与 `PING`/`PONG` 响应 |
 | [BridgeCore.h](../../Plugin/Discord%20RPC/BridgeCore.h) | 来源映射, Current 选择, 轮询间隔, Display Mode, UTF-8 字段规范化与时间戳计算/防抖 |
 | [Cover.h](../../Plugin/Discord%20RPC/Cover.h) / [Cover.cpp](../../Plugin/Discord%20RPC/Cover.cpp) | 异步封面工作线程, 内嵌标签, VirtualDJ 封面缓存, 主数据库 URL 查询, WIC JPEG 压缩, SHA-256 链接缓存与 WinHTTP 异步上传 |
 | [Logger.h](../../Plugin/Discord%20RPC/Logger.h) | 英文日志格式, 同步写入与文件大小管理 |
@@ -74,7 +74,7 @@ VirtualDJ 状态通过轮询获取, 间隔为 100-1000 ms (每 100 ms 一档), �
 
 ## Discord IPC 与 Display Mode
 
-`DiscordIpcClient` 直接连接本机桌面端 Discord 命名管道 (`\\.\pipe\discord-ipc-0` 到 `discord-ipc-9`), 并使用 `FILE_FLAG_OVERLAPPED` 异步模式. 遇到 `ERROR_PIPE_BUSY` 时调用 `WaitNamedPipeW` 最多等待 200 ms. 所有重叠读写同时等待 I/O 事件与停止事件, 超时或停止时调用 `CancelIoEx`, 避免插件停用时卡死在管道 I/O 上. 握手超时 2000 ms, 帧读写超时 1500 ms, 单帧大小上限 256 KiB.
+`DiscordServerClient` 直接连接本机桌面端 Discord 命名管道 (`\\.\pipe\discord-ipc-0` 到 `discord-ipc-9`), 并使用 `FILE_FLAG_OVERLAPPED` 异步模式. 遇到 `ERROR_PIPE_BUSY` 时调用 `WaitNamedPipeW` 最多等待 200 ms. 所有重叠读写同时等待 I/O 事件与停止事件, 超时或停止时调用 `CancelIoEx`, 避免插件停用时卡死在管道 I/O 上. 握手超时 2000 ms, 帧读写超时 1500 ms, 单帧大小上限 256 KiB.
 
 每次发送 `SET_ACTIVITY` (或清除活动) 前, `PumpIncoming` 通过 `PeekNamedPipe` 排空管道回包 (单次最多 32 帧), 收到 `PING` 时立即回复 `PONG`, 收到 `evt: ERROR` 时记录警告, 收到 `CLOSE` 时主动断开. 断线或连接失败后采用 5 秒重连冷却 (`kIpcReconnectCooldown`).
 
@@ -122,3 +122,5 @@ VirtualDJ 状态通过轮询获取, 间隔为 100-1000 ms (每 100 ms 一档), �
 `SetActivity` 或 `PumpIncoming` 失败时, IPC 客户端断开连接并清空缓存状态, 等待 5 秒冷却后自动重连. 单轮轮询中的未预期异常会被捕获记录并清除已发布状态. 桥接线程整体退出后, 参数文本会提示重新启用 Discord RPC; 重新启用会回收已退出线程并创建新线程. 封面线程异常退出后, 下一次封面请求负责重新启动它.
 
 日志由 `Logger.h` 串行写入 DLL 同目录的 `Discord RPC.log`, 记录 UTC 时间, 级别, 分类, 进程与线程编号及英文内容 (不记录完整曲目路径和网址). 下一条记录使文件超过 10 MiB 时, 清空原文件再写入. 打开或写入失败时停止文件日志, 不阻断 Discord RPC 功能.
+
+每次启用时, `[Lifecycle]` 记录版本横幅和 `Config` 配置快照. `[Session]` 描述本地选曲, 不代表 Discord 已确认展示. IPC 成功发送带时间戳的活动后, `[Progress] Timeline sent` 记录播放位置和总时长, 触发原因 (`reason`), 毫秒偏差 (`drift`), 采样次数 (`samples`) 和距上次发送的秒数 (`dt`). 偏差为正表示新位置领先于上次推算的位置. `Timeline cleared` 记录移除时间戳的原因. 未触发发送的轮询不写进度日志.

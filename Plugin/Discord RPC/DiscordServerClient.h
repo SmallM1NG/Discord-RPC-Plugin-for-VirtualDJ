@@ -7,7 +7,7 @@
 #include <string_view>
 
 // 轻量 Win32 Named Pipe Discord IPC 客户端（支持现代 Listening 活动类型、进度条与 status_display_type）。
-// Lightweight Win32 Named Pipe Discord IPC client supporting Listening activity type, timestamps and status_display_type.
+// Lightweight Discord IPC client using Win32 named pipes for Listening activities, timestamps and status_display_type.
 namespace drpc {
 
 enum class IpcOpcode : std::uint32_t {
@@ -37,12 +37,12 @@ std::string BuildHandshakeJson(std::string_view clientId);
 std::string BuildSetActivityJson(std::uint32_t pid, std::string_view nonce, const ActivityPayload& activity);
 std::string BuildClearActivityJson(std::uint32_t pid, std::string_view nonce);
 
-class DiscordIpcClient {
+class DiscordServerClient {
 public:
-    DiscordIpcClient() = default;
-    ~DiscordIpcClient();
-    DiscordIpcClient(const DiscordIpcClient&) = delete;
-    DiscordIpcClient& operator=(const DiscordIpcClient&) = delete;
+    DiscordServerClient() = default;
+    ~DiscordServerClient();
+    DiscordServerClient(const DiscordServerClient&) = delete;
+    DiscordServerClient& operator=(const DiscordServerClient&) = delete;
 
     bool Connect(std::string_view clientId, HANDLE stopEvent = nullptr);
     bool ConnectToPipe(std::wstring_view pipeName, std::string_view clientId, HANDLE stopEvent = nullptr);

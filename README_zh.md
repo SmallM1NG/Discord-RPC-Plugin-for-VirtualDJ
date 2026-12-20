@@ -56,7 +56,7 @@
 <ol>
 <li>
 
-从 [Releases](https://github.com/SmallM1NG/Discord-RPC-Plugin-for-VirtualDJ/releases/latest) 下载最新发行版 **dll** 文件 (当前为 [v0.2.0](https://github.com/SmallM1NG/Discord-RPC-Plugin-for-VirtualDJ/releases/tag/v0.2.0)).
+从 [Releases](https://github.com/SmallM1NG/Discord-RPC-Plugin-for-VirtualDJ/releases/latest) 下载最新发行版 **dll** 文件 (当前为 [v0.2.1](https://github.com/SmallM1NG/Discord-RPC-Plugin-for-VirtualDJ/releases/tag/v0.2.1)).
 
 </li>
 <li>

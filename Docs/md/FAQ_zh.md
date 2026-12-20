@@ -39,6 +39,8 @@
 
 &emsp;**A:** 日志保存在 DLL 同目录的 **Discord RPC.log** 中. 日志使用英语, 包含 UTC 时间, 级别, 分类, 进程与线程编号及诊断内容 (不记录完整曲目路径与网址). 超过 10 MiB 后自动清空并重新写入.
 
+先找到最近一次 `Session started`, 查看下方 `Config` 中的启动设置. `[Session]` 记录曲目变化, `[IPC]` 记录 Discord 连接情况, `[Progress]` 记录时间戳的发送与清除. 正常播放时, 两条进度日志之间可能相隔很久.
+
 **7.** <b style="font-size: 1.15em">Q:</b> <b style="font-size: 1.15em">共享曲目历史保存在哪里?</b>
 
 &emsp;**A:** 插件会在 DLL 同目录创建 **Discord RPC Target History** 文件夹. 每条共享曲目追加到按 `YYYY-MM-DD.txt` 命名的文件中: 第一行记录本地时间与 `艺术家 - 标题`, 第二行记录曲目路径. 超过 7 天的文件会自动删除.
